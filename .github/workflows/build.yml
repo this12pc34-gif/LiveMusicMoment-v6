@@ -1,5 +1,10 @@
 name: Build APK
-on: [push, workflow_dispatch]
+on:
+  push:
+    paths-ignore:
+      - 'releases/**'
+      - '.github/workflows/publish-v7.yml'
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -13,12 +18,11 @@ jobs:
         with: { gradle-version: '8.9' }
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
-        with: { name: LiveMusicMoment-apk, path: app/build/outputs/apk/debug/app-debug.apk }
-      - name: Publish APK to GitHub Release
+        with: { name: LiveMusicMoment-v10-apk, path: app/build/outputs/apk/debug/app-debug.apk }
+      - name: Publish APK to GitHub Release v10.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk LiveMusicMoment-v6.apk
-          gh release view v6.0 >/dev/null 2>&1 || gh release create v6.0 --title "LiveMusicMoment v6.0" --notes "Debug APK for LiveMusicMoment v6.0. Uninstall the old app before installing."
-          gh release upload v6.0 LiveMusicMoment-v6.apk --clobber
-
+          cp app/build/outputs/apk/debug/app-debug.apk LiveMusicMoment-v10.apk
+          gh release view v10.0 >/dev/null 2>&1 || gh release create v10.0 --title "LiveMusicMoment v10.0" --notes "Audited & polished LiveMusicMoment v10.0 (Spotify-style UI, 10-agent audit fixes, Android 15 edge-to-edge & back button support). Signed with app debug keystore." --latest
+          gh release upload v10.0 LiveMusicMoment-v10.apk --clobber
