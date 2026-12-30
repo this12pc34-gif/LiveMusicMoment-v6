@@ -68,7 +68,7 @@ class MainActivity : Activity() {
       javaScriptEnabled = true
       domStorageEnabled = true
       mediaPlaybackRequiresUserGesture = false
-      mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOWED
+      mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
       allowFileAccess = false
       allowContentAccess = true
       setSupportMultipleWindows(true)
