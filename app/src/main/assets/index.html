@@ -482,6 +482,37 @@ nav svg{width:23px;height:23px}
 .es{text-align:center;padding:34px 16px;color:var(--mu);font-size:14px}
 .es button{margin-top:14px}
 
+/* Synced Lyrics & Artist Bio */
+#lyr-box{
+  width:min(320px,82vw,42vh);
+  height:min(320px,82vw,42vh);
+  margin:22px auto 26px;
+  border-radius:14px;
+  background:#00000055;
+  border:1px solid #ffffff1c;
+  padding:18px 16px;
+  overflow-y:auto;
+  text-align:left;
+  display:none;
+  scroll-behavior:smooth;
+}
+.lyr-line{
+  font-size:15px;
+  line-height:1.55;
+  color:#ffffff6e;
+  padding:5px 0;
+  cursor:pointer;
+  transition:color .18s ease,transform .18s ease;
+}
+.lyr-line.on{color:#fff;font-weight:700;font-size:16.5px}
+.lyr-plain{white-space:pre-wrap;font-size:14px;line-height:1.65;color:#f6f1efdd}
+.art-bio{padding:4px 0 8px}
+.art-bio img.hero-img{width:100%;max-height:180px;object-fit:cover;border-radius:12px;margin-bottom:12px}
+.art-bio p{font-size:13.5px;line-height:1.55;color:#e6dce0;margin:8px 0 14px}
+.alb-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px}
+.alb-card{cursor:pointer;text-align:left}
+.alb-card img,.alb-card .ph{width:100%;aspect-ratio:1;border-radius:8px;object-fit:cover;display:block;margin-bottom:4px}
+.alb-card small{font-size:11.5px;color:var(--tx);font-weight:600}
 @media(max-width:340px){
   #big{padding-inline:14px}
   .ctl button.pp{width:60px;height:60px}
@@ -507,14 +538,16 @@ nav svg{width:23px;height:23px}
   <div class="r">
     <button class="i" id="close" aria-label="Close player" onclick="$('big').style.display='none'"><svg viewBox="0 0 24 24" class="line" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
     <div class="grow hdr-lbl cut" id="from">Now Playing</div>
+    <button class="i" id="lyr-btn" aria-label="Lyrics" aria-pressed="false" onclick="toggleLyrics()"><svg viewBox="0 0 24 24" class="line" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h14M18 14v5M18 14l3-1v3"/></svg></button>
     <button class="i" aria-label="Settings" onclick="$('big').style.display='none';go('Settings')"><svg viewBox="0 0 24 24" class="line" aria-hidden="true"><path d="M6 3v18M12 3v18M18 3v18M3.5 15h5M9.5 8h5M15.5 13h5"/></svg></button>
   </div>
   <div>
     <div id="art-wrap"><div id="art"></div></div>
+    <div id="lyr-box" aria-label="Lyrics"></div>
     <div class="r" style="text-align:left">
       <div class="grow">
         <h2 class="cut" id="bt">Pick a song</h2>
-        <small class="cut" id="ba"></small>
+        <small class="cut" id="ba" style="cursor:pointer" onclick="if(q[i])showArtistInfo(q[i].artist)"></small>
       </div>
       <button class="i" id="lk" aria-label="Like" aria-pressed="false" onclick="likeNow()"></button>
     </div>
@@ -676,11 +709,41 @@ let msg='',term='',latest=0,timer,ltimer,sleeper,db,searchCtrl=null;
 let homeFailed=false,shelvesFailed=false,shelvesLoaded=false,homeSeq=0,shelvesSeq=0;
 let P=null,ytReady=false,ytWant=null,ytPoll=null,ytList=[],ytFor='',ytErr='';
 let st='Popular',lt='Playlist',lq='',opl=-1,acts=[];
+let radioHome=[],radioFound=[],lyrData=null,lyrOn=false,lyrIdx=-1,lyrFor='';
 const got={};
 
 try{const tr=JSON.parse(localStorage.trend);home=Array.isArray(tr)?tr.filter(isTrack):[]}catch(e){home=[]}
 
 // API helpers
+const cleanArtist=s=>String(s||'').replace(/\s*·\s*(YouTube|Jamendo|Deezer \(30s\)|iTunes \(30s\)|Live Radio).*$/i,'').trim();
+const RADIO_HOSTS=[
+  'https://de1.api.radio-browser.info/json/',
+  'https://at1.api.radio-browser.info/json/',
+  'https://nl1.api.radio-browser.info/json/'
+];
+
+function jsonp(url,signal,ms=9000){
+  return new Promise((res,rej)=>{
+    if(signal?.aborted)return rej(new DOMException('Aborted','AbortError'));
+    const cb='_jp'+Math.random().toString(36).slice(2);
+    const sc=document.createElement('script');
+    let done=false;
+    const clean=()=>{
+      clearTimeout(tid);
+      if(signal)signal.removeEventListener('abort',onAbort);
+      delete window[cb];
+      sc.remove();
+    };
+    const onAbort=()=>{if(done)return;done=true;clean();rej(new DOMException('Aborted','AbortError'))};
+    const tid=setTimeout(()=>{if(done)return;done=true;clean();rej(new Error('JSONP timeout'))},ms);
+    if(signal)signal.addEventListener('abort',onAbort,{once:true});
+    window[cb]=d=>{if(done)return;done=true;clean();res(d)};
+    sc.onerror=()=>{if(done)return;done=true;clean();rej(new Error('JSONP error'))};
+    sc.src=url+(url.includes('?')?'&':'?')+'callback='+cb;
+    document.head.appendChild(sc);
+  });
+}
+
 async function jam(p,signal){
   if(!CFG.jamendoId)return[];
   const url='https://api.jamendo.com/v3.0/tracks/?client_id='+encodeURIComponent(CFG.jamendoId)+'&format=json&audioformat=mp32&imagesize=300&'+p;
@@ -723,13 +786,170 @@ async function get(p,signal){
   throw lastErr||new Error('Audius failed');
 }
 
-async function both(x,y){
-  const [ra,rb]=await Promise.allSettled([x,y]);
-  if(ra.status==='rejected'&&rb.status==='rejected')throw ra.reason||rb.reason||new Error('Both APIs failed');
-  const A=ra.status==='fulfilled'?ra.value:[],B=rb.status==='fulfilled'?rb.value:[];
-  const out=[],max=Math.max(A.length,B.length);
-  for(let k=0;k<max;k++){if(A[k])out.push(A[k]);if(B[k])out.push(B[k])}
-  return{items:out,partial:ra.status==='rejected'||rb.status==='rejected'};
+async function deez(p,signal){
+  const sep=p.includes('?')?'&':'?';
+  const d=await jsonp('https://api.deezer.com/'+p+sep+'output=jsonp',signal);
+  const arr=Array.isArray(d?.data)?d.data:Array.isArray(d?.tracks?.data)?d.tracks.data:[];
+  return arr.filter(t=>t&&safeUrl(t.preview)).map(t=>({
+    id:'dz-'+t.id,
+    title:String(t.title_short||t.title||'Untitled'),
+    artist:String(t.artist?.name||'Unknown')+' · Deezer (30s)',
+    img:safeUrl(t.album?.cover_medium||t.album?.cover||t.artist?.picture_medium),
+    src:safeUrl(t.preview),
+    url:safeUrl(t.link)
+  }));
+}
+
+async function itun(qStr,limit=20,signal){
+  const r=await fetch('https://itunes.apple.com/search?term='+encodeURIComponent(qStr)+'&media=music&entity=song&limit='+limit,signal?{signal}:{});
+  if(!r.ok)throw new Error('iTunes HTTP '+r.status);
+  const j=await r.json();
+  if(!Array.isArray(j?.results))return[];
+  return j.results.filter(t=>t&&safeUrl(t.previewUrl)).map(t=>({
+    id:'it-'+t.trackId,
+    title:String(t.trackName||'Untitled'),
+    artist:String(t.artistName||'Unknown')+' · iTunes (30s)',
+    img:safeUrl((t.artworkUrl100||'').replace('100x100bb','600x600bb')),
+    src:safeUrl(t.previewUrl),
+    url:safeUrl(t.trackViewUrl)
+  }));
+}
+
+async function radio(p,signal){
+  let lastErr;
+  for(const host of RADIO_HOSTS){
+    try{
+      const r=await fetch(host+p,signal?{signal}:{});
+      if(!r.ok)throw new Error('Radio HTTP '+r.status);
+      const j=await r.json();
+      if(!Array.isArray(j))throw new Error('Radio bad response');
+      return j.filter(x=>x&&x.lastcheckok!==0&&safeUrl(x.url_resolved||x.url)).map(x=>({
+        id:'rd-'+(x.stationuuid||x.name),
+        title:String(x.name||'Radio Station').trim(),
+        artist:[x.countrycode||x.country,String(x.tags||'').split(',').slice(0,2).join(', ')].filter(Boolean).join(' · ')||'Live Radio',
+        img:safeUrl(x.favicon),
+        src:safeUrl(x.url_resolved||x.url),
+        url:safeUrl(x.homepage),
+        radio:true
+      }));
+    }catch(e){
+      if(e?.name==='AbortError')throw e;
+      lastErr=e;
+    }
+  }
+  throw lastErr||new Error('Radio failed');
+}
+
+async function mergeAll(tasks){
+  const res=await Promise.allSettled(tasks);
+  if(res.every(r=>r.status==='rejected')){
+    const first=res[0]?.reason;
+    throw first||new Error('All APIs failed');
+  }
+  const lists=res.map(r=>r.status==='fulfilled'&&Array.isArray(r.value)?r.value:[]);
+  const out=[],seen=new Set(),max=Math.max(0,...lists.map(l=>l.length));
+  for(let k=0;k<max;k++){
+    for(const l of lists){
+      const t=l[k];
+      if(!t)continue;
+      const key=(t.title+'|'+cleanArtist(t.artist)).toLowerCase();
+      if(seen.has(key)&&t.id.startsWith('it-'))continue;
+      seen.add(key);
+      out.push(t);
+    }
+  }
+  return{items:out,partial:res.some(r=>r.status==='rejected')};
+}
+
+async function both(x,y){return mergeAll([x,y])}
+
+function parseLrc(lrc){
+  if(!lrc)return[];
+  const out=[];
+  for(const line of String(lrc).split(/\r?\n/)){
+    const m=/^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/.exec(line.trim());
+    if(!m)continue;
+    const t=parseInt(m[1],10)*60+parseFloat(m[2]);
+    const txt=m[3].trim();
+    if(txt)out.push({t,txt});
+  }
+  return out;
+}
+
+async function fetchLyrics(artist,title){
+  const ca=cleanArtist(artist),ct=String(title||'').replace(/\s*[\(\[].*?[\)\]]\s*/g,' ').trim();
+  const ck='ly:'+ca.toLowerCase()+'|'+ct.toLowerCase();
+  const cached=cacheGet(ck);
+  if(cached)return cached;
+  let res=null;
+  try{
+    const r=await fetch('https://lrclib.net/api/get?artist_name='+encodeURIComponent(ca)+'&track_name='+encodeURIComponent(ct));
+    if(r.ok){
+      const j=await r.json();
+      if(j&&(j.syncedLyrics||j.plainLyrics))res={synced:parseLrc(j.syncedLyrics),plain:j.plainLyrics||'',src:'LRCLIB'};
+    }
+  }catch(e){}
+  if(!res){
+    try{
+      const r=await fetch('https://lrclib.net/api/search?q='+encodeURIComponent(ca+' '+ct));
+      if(r.ok){
+        const arr=await r.json();
+        const hit=Array.isArray(arr)&&arr.find(x=>x&&(x.syncedLyrics||x.plainLyrics));
+        if(hit)res={synced:parseLrc(hit.syncedLyrics),plain:hit.plainLyrics||'',src:'LRCLIB'};
+      }
+    }catch(e){}
+  }
+  if(!res){
+    try{
+      const r=await fetch('https://api.lyrics.ovh/v1/'+encodeURIComponent(ca)+'/'+encodeURIComponent(ct));
+      if(r.ok){
+        const j=await r.json();
+        if(j?.lyrics)res={synced:[],plain:j.lyrics,src:'Lyrics.ovh'};
+      }
+    }catch(e){}
+  }
+  if(res)cacheSet(ck,res);
+  return res;
+}
+
+async function fetchArtistInfo(rawName){
+  const name=cleanArtist(rawName);
+  if(!name||name==='My phone')return null;
+  const ck='ai:'+name.toLowerCase();
+  const cached=cacheGet(ck);
+  if(cached)return cached;
+  const [adb,adbAlb,wiki,mb]=await Promise.allSettled([
+    fetch('https://www.theaudiodb.com/api/v1/json/123/search.php?s='+encodeURIComponent(name)).then(r=>r.ok?r.json():null),
+    fetch('https://www.theaudiodb.com/api/v1/json/123/searchalbum.php?s='+encodeURIComponent(name)).then(r=>r.ok?r.json():null),
+    fetch('https://en.wikipedia.org/api/rest_v1/page/summary/'+encodeURIComponent(name.replace(/\s+/g,'_'))).then(r=>r.ok?r.json():null),
+    fetch('https://musicbrainz.org/ws/2/artist?query='+encodeURIComponent(name)+'&limit=1&fmt=json',{headers:{'User-Agent':'LiveMusicMoment/10.0 (contact@livemusicmoment.app)'}}).then(r=>r.ok?r.json():null)
+  ]);
+  const a0=adb.status==='fulfilled'?adb.value?.artists?.[0]:null;
+  const w0=wiki.status==='fulfilled'&&wiki.value?.type!=='disambiguation'?wiki.value:null;
+  const m0=mb.status==='fulfilled'?mb.value?.artists?.[0]:null;
+  let albums=adbAlb.status==='fulfilled'&&Array.isArray(adbAlb.value?.album)?adbAlb.value.album.slice(0,6).map(al=>({
+    name:al.strAlbum,year:al.intYearReleased||'',img:safeUrl(al.strAlbumThumb)
+  })):[];
+  if(!albums.length&&m0?.id){
+    try{
+      const r=await fetch('https://musicbrainz.org/ws/2/release?artist='+encodeURIComponent(m0.id)+'&limit=6&fmt=json',{headers:{'User-Agent':'LiveMusicMoment/10.0 (contact@livemusicmoment.app)'}});
+      if(r.ok){
+        const j=await r.json();
+        albums=(j?.releases||[]).slice(0,6).map(rel=>({
+          name:rel.title,year:(rel.date||'').slice(0,4),img:'https://coverartarchive.org/release/'+encodeURIComponent(rel.id)+'/front-250'
+        }));
+      }
+    }catch(e){}
+  }
+  const info={
+    name:a0?.strArtist||m0?.name||name,
+    img:safeUrl(a0?.strArtistFanart||a0?.strArtistThumb||w0?.thumbnail?.source),
+    genre:[a0?.strGenre,a0?.strStyle,m0?.country||a0?.strCountry,a0?.intFormedYear?('Since '+a0.intFormedYear):''].filter(Boolean).join(' · '),
+    bio:a0?.strBiographyEN||w0?.extract||'',
+    albums
+  };
+  cacheSet(ck,info);
+  return info;
 }
 
 // Rendering helpers
@@ -773,7 +993,14 @@ function quickGrid(){
   return `<div class="qgrid">${items.join('')}</div>`;
 }
 
-function pickS(x){st=x;draw()}
+function pickS(x){
+  st=x;
+  if(x==='Radio'){
+    if(term.trim())findRadio(term);
+    else if(!radioHome.length)loadRadioHome();
+  }
+  draw();
+}
 function pickL(x){lt=x;opl=-1;draw()}
 function openList(k){opl=k;draw()}
 function artists(l){const m=new Map();l.forEach(t=>m.set(t.artist,(m.get(t.artist)||0)+1));return[...m]}
@@ -781,14 +1008,19 @@ function byArtist(k){
   const a0=shownArtists[k];
   if(!a0)return;
   st='Songs';
-  full(a0[0].replace(/ · (YouTube|Jamendo)$/,''));
+  full(cleanArtist(a0[0]));
 }
 
 function results(){
   const src=term.trim()?found:home;
+  if(st=='Radio'){
+    const list=term.trim()?radioFound:radioHome;
+    if(msg==='Searching…'&&term.trim())return sk('skr',6);
+    return list.length?rows(list):empty(term.trim()?'No radio stations found.':'Loading live radio stations…');
+  }
   if(st=='Artists'){
     shownArtists=artists(src);
-    return shownArtists.map(([n,c],k)=>`<div class="c" role="button" tabindex="0" onclick="byArtist(${k})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();byArtist(${k})}"><span class="ph round"></span><div class="t"><div class="tt cut">${esc(n)}</div><small>${c} song${c>1?'s':''}</small></div></div>`).join('')||empty('No artists yet.');
+    return shownArtists.map(([n,c],k)=>`<div class="c" role="button" tabindex="0" onclick="byArtist(${k})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();byArtist(${k})}"><span class="ph round"></span><div class="t"><div class="tt cut">${esc(n)}</div><small>${c} song${c>1?'s':''}</small></div><button class="i" aria-label="Artist info" onclick="event.stopPropagation();showArtistInfo(${esc(JSON.stringify(n))})">${IC.user}</button></div>`).join('')||empty('No artists yet.');
   }
   if(st=='Genres'){
     return `<div class="ggrid">${GENRES.map(([g,col])=>`<button class="gcard" style="background:${col}" data-g="${esc(g)}" onclick="st='Songs';full(this.dataset.g)">${esc(g)}</button>`).join('')}</div>`;
@@ -923,8 +1155,11 @@ function menu(k){
   if(t.id.startsWith('L')){
     a0.push(['Remove from phone library',()=>dropFile(t.id),true]);
   }
+  if(!t.radio&&!t.id.startsWith('L')){
+    a0.push(['Artist info & bio',()=>showArtistInfo(t.artist)]);
+  }
   const u=safeUrl(t.url);
-  if(u)a0.push(['View on Jamendo',()=>window.open(u,'_blank','noopener,noreferrer')]);
+  if(u)a0.push(['Open track link',()=>window.open(u,'_blank','noopener,noreferrer')]);
   a0.push(['Cancel',()=>{}]);
   ask(t.title,a0,t);
 }
@@ -960,14 +1195,15 @@ function draw(){
         <button class="ghost gold" style="margin-top:16px" onclick="st='Popular';term='';go('Search')">View all</button>
       </div>
       ${home.length?tiles(home):homeFailed?empty('Songs could not load. Check your internet.',['Try again','loadHome(true)']):`<div class="shelf">${sk('skt',3)}</div>`}
+      ${radioHome.length?`<div class="r"><h3 class="grow" style="margin:24px 0 8px">Live Radio</h3><button class="ghost gold" style="margin-top:16px" onclick="st='Radio';term='';go('Search')">View all</button></div>${tiles(radioHome)}`:''}
       ${S.h&&S.h.length?'<h3>Recently played</h3>'+tiles(S.h):''}`;
   }else if(tab==='Search'){
     if(!$('res')){
       v.innerHTML=`<input id="s" type="search" aria-label="Search songs or singers" placeholder="Search songs or singers" enterkeyhint="search" oninput="typed(this.value)"><div id="tb"></div><small id="st" role="status" aria-live="polite"></small><div id="res"></div>`;
       const x=$('s');x.value=term;
-      x.onkeydown=e=>{if(e.key==='Enter'){st='Songs';full(x.value);x.blur()}};
+      x.onkeydown=e=>{if(e.key==='Enter'){if(st!=='Radio')st='Songs';full(x.value);x.blur()}};
     }
-    $('tb').innerHTML=chips(['Popular','Songs','Artists','Genres'],st,'pickS','tabs');
+    $('tb').innerHTML=chips(['Popular','Songs','Radio','Artists','Genres'],st,'pickS','tabs');
     $('st').textContent=term.trim()&&msg!=='Searching…'?msg:'';
     $('res').innerHTML=results();
     if(!term.trim()&&st==='Songs'&&(S.r||[]).length){
@@ -1059,13 +1295,44 @@ function sleep(m){
 function typed(s){
   term=s;
   clearTimeout(timer);
-  if(s.trim().length>1)timer=setTimeout(()=>find(s),420);
+  if(s.trim().length>1)timer=setTimeout(()=>st==='Radio'?findRadio(s):find(s),420);
   else{
     latest++;
     if(searchCtrl)searchCtrl.abort();
-    found=[];msg='';ytList=[];ytFor='';ytErr='';
+    found=[];radioFound=[];msg='';ytList=[];ytFor='';ytErr='';
     if(tab==='Search')draw();
   }
+}
+
+async function findRadio(s){
+  clearTimeout(timer);
+  term=s;
+  const key=s.trim().toLowerCase();
+  if(!key){radioFound=[];msg='';if(tab==='Search')draw();return}
+  const my=++latest;
+  if(searchCtrl)searchCtrl.abort();
+  searchCtrl=new AbortController();
+  const sig=searchCtrl.signal;
+  let l=cacheGet('rd:'+key);
+  if(!l){
+    msg='Searching…';
+    if(tab==='Search')draw();
+    try{
+      l=await radio('stations/byname/'+encodeURIComponent(key)+'?limit=40&order=votes&reverse=true&hidebroken=true',sig);
+      if(my!==latest)return;
+      cacheSet('rd:'+key,l);
+      radioFound=l;
+      msg=l.length+' stations';
+    }catch(e){
+      if(e?.name==='AbortError'||my!==latest)return;
+      radioFound=[];
+      msg='Could not load radio stations.';
+    }
+  }else{
+    radioFound=l;
+    msg=l.length+' stations';
+  }
+  if(tab==='Search')draw();
 }
 
 async function find(s){
@@ -1074,6 +1341,7 @@ async function find(s){
   if($('s')&&$('s').value!==s)$('s').value=s;
   const key=s.trim().toLowerCase();
   if(!key){found=[];msg='';if(tab==='Search')draw();return}
+  if(st==='Radio')return findRadio(s);
   const my=++latest;
   if(searchCtrl)searchCtrl.abort();
   searchCtrl=new AbortController();
@@ -1083,10 +1351,12 @@ async function find(s){
     msg='Searching…';
     if(tab==='Search')draw();
     try{
-      const res=await both(
-        jam('limit=100&search='+encodeURIComponent(key),sig),
-        get('search?limit=100&query='+encodeURIComponent(key),sig)
-      );
+      const res=await mergeAll([
+        jam('limit=40&search='+encodeURIComponent(key),sig),
+        get('search?limit=40&query='+encodeURIComponent(key),sig),
+        deez('search?limit=30&q='+encodeURIComponent(key),sig),
+        itun(key,20,sig)
+      ]);
       if(my!==latest)return;
       l=res.items;
       if(!res.partial)cacheSet('s:'+key,l);
@@ -1267,12 +1537,77 @@ function flags(){
 function label(t){
   $('mini').classList.remove('empty');
   const u=safeUrl(t.url),lc=safeUrl(t.lic);
-  $('att').innerHTML=u?`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">View on Jamendo</a>${lc?` · <a href="${esc(lc)}" target="_blank" rel="noopener noreferrer">${esc(lic(lc))}</a>`:''}`:'';
+  const srcName=t.id.startsWith('jm-')?'View on Jamendo':t.id.startsWith('dz-')?'View on Deezer':t.id.startsWith('it-')?'View on Apple Music':t.radio?'Station site':'Open link';
+  $('att').innerHTML=u?`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${srcName}</a>${lc?` · <a href="${esc(lc)}" target="_blank" rel="noopener noreferrer">${esc(lic(lc))}</a>`:''}`:'';
   $('now').textContent=$('bt').textContent=t.title;
   $('nowa').textContent=$('ba').textContent=t.artist;
   const img=!S.saver&&safeUrl(t.img)?safeUrl(t.img):$('lg').src;
   $('mc').src=img;
   $('art').style.backgroundImage=`url("${safeCssUrl(img)}")`;
+  if(lyrOn)loadLyricsForCurrent();
+  else{lyrFor='';lyrData=null;lyrIdx=-1}
+}
+function toggleLyrics(){
+  lyrOn=!lyrOn;
+  $('art-wrap').style.display=lyrOn?'none':'block';
+  $('lyr-box').style.display=lyrOn?'block':'none';
+  $('lyr-btn').classList.toggle('gold',lyrOn);
+  $('lyr-btn').setAttribute('aria-pressed',lyrOn);
+  if(lyrOn)loadLyricsForCurrent();
+}
+async function loadLyricsForCurrent(){
+  const t=q[i],box=$('lyr-box');
+  if(!box)return;
+  if(!t||t.radio||t.id.startsWith('L')){
+    lyrData=null;lyrFor='';
+    box.innerHTML=empty(t?.radio?'Live radio has no lyrics.':'Play a song to view lyrics.');
+    return;
+  }
+  const key=t.id;
+  if(lyrFor===key&&lyrData!==undefined)return;
+  lyrFor=key;lyrIdx=-1;
+  box.innerHTML='<small style="text-align:center;margin-top:40px">Loading lyrics…</small>';
+  const res=await fetchLyrics(t.artist,t.title);
+  if(q[i]?.id!==key)return;
+  lyrData=res;
+  if(!res){
+    box.innerHTML=empty('No lyrics found for this track.');
+    return;
+  }
+  if(res.synced&&res.synced.length){
+    box.innerHTML=res.synced.map((ln,idx)=>`<div class="lyr-line" data-i="${idx}" onclick="if(Number.isFinite(a.duration)){a.currentTime=${ln.t}}">${esc(ln.txt)}</div>`).join('')+`<small style="margin-top:14px">Synced via ${esc(res.src)}</small>`;
+    syncLyrics(a.currentTime||0);
+  }else{
+    box.innerHTML=`<div class="lyr-plain">${esc(res.plain)}</div><small style="margin-top:14px">Lyrics via ${esc(res.src)}</small>`;
+  }
+}
+function syncLyrics(sec){
+  if(!lyrOn||!lyrData?.synced?.length)return;
+  const arr=lyrData.synced;
+  let idx=-1;
+  for(let k=0;k<arr.length;k++){if(sec>=arr[k].t)idx=k;else break}
+  if(idx===lyrIdx)return;
+  lyrIdx=idx;
+  const box=$('lyr-box');
+  if(!box)return;
+  box.querySelectorAll('.lyr-line').forEach((el,k)=>el.classList.toggle('on',k===idx));
+  const active=box.querySelector('.lyr-line.on');
+  if(active)active.scrollIntoView({block:'center',behavior:'smooth'});
+}
+async function showArtistInfo(rawName){
+  const name=cleanArtist(rawName);
+  if(!name||name==='My phone')return toast('No artist info for local files.');
+  $('sb').innerHTML=`<div class="handle"></div><h3 class="cut" style="margin:0 0 10px">${esc(name)}</h3><div class="sk skr"></div><div class="sk skr"></div>`;
+  $('sheet').style.display='flex';
+  const info=await fetchArtistInfo(name);
+  if($('sheet').style.display!=='flex')return;
+  if(!info||(!info.bio&&!info.albums.length&&!info.img)){
+    $('sb').innerHTML=`<div class="handle"></div><h3 class="cut" style="margin:0 0 8px">${esc(name)}</h3>${empty('No artist bio found.')}<button style="width:100%" onclick="shut();st='Songs';go('Search');full(${esc(JSON.stringify(name))})">Search songs by ${esc(name)}</button>`;
+    return;
+  }
+  const imgHtml=info.img&&!S.saver?`<img class="hero-img" src="${esc(info.img)}" alt="">`:'';
+  const albHtml=info.albums.length?`<h3>Albums</h3><div class="alb-grid">${info.albums.map(al=>`<div class="alb-card" onclick="shut();st='Songs';go('Search');full(${esc(JSON.stringify(info.name+' '+al.name))})">${al.img&&!S.saver?`<img src="${esc(al.img)}" loading="lazy" alt="">`:'<span class="ph"></span>'}<small class="cut">${esc(al.name)}</small></div>`).join('')}</div>`:'';
+  $('sb').innerHTML=`<div class="handle"></div><div class="art-bio">${imgHtml}<h2 class="cut">${esc(info.name)}</h2>${info.genre?`<small style="margin-top:4px">${esc(info.genre)}</small>`:''}${info.bio?`<p>${esc(info.bio.slice(0,480))}${info.bio.length>480?'…':''}</p>`:''}<button style="width:100%;margin-top:4px" onclick="shut();st='Songs';go('Search');full(${esc(JSON.stringify(info.name))})">Search songs by ${esc(info.name)}</button>${albHtml}</div>`;
 }
 function like(k){
   const t=shown[k];
@@ -1327,6 +1662,7 @@ a.ontimeupdate=()=>{
   if($('big').style.display==='flex'){
     $('sk2').value=p;setSliderFill($('sk2'),p);
     $('tmc').textContent=clock(a.currentTime);$('tmd').textContent=clock(dur);
+    syncLyrics(a.currentTime);
   }
 };
 
@@ -1452,12 +1788,28 @@ async function loadShelves(force=false){
   if(tab==='Home')draw();
 }
 
+async function loadRadioHome(force=false){
+  if(radioHome.length&&!force)return;
+  try{
+    const l=await radio('stations/topvote/25?hidebroken=true');
+    if(l.length){
+      radioHome=l;
+      if(tab==='Home'||(tab==='Search'&&st==='Radio'))draw();
+    }
+  }catch(e){}
+}
+
 function loadHome(force=false){
   const seq=++homeSeq;
   homeFailed=false;
   draw();
   loadShelves(force);
-  both(jam('limit=50&order=listens_month'),get('trending?limit=50')).then(res=>{
+  loadRadioHome(force);
+  mergeAll([
+    jam('limit=30&order=listens_month'),
+    get('trending?limit=30'),
+    deez('chart/0/tracks?limit=30')
+  ]).then(res=>{
     if(seq!==homeSeq)return;
     home=res.items;
     if(!res.partial)try{localStorage.trend=JSON.stringify(res.items)}catch(e){}
