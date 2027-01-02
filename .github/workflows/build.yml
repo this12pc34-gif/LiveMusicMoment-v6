@@ -18,11 +18,11 @@ jobs:
         with: { gradle-version: '8.9' }
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
-        with: { name: LiveMusicMoment-v10-apk, path: app/build/outputs/apk/debug/app-debug.apk }
-      - name: Publish APK to GitHub Release v10.0
+        with: { name: LiveMusicMoment-v10.1-apk, path: app/build/outputs/apk/debug/app-debug.apk }
+      - name: Publish APK to GitHub Release v10.1
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk LiveMusicMoment-v10.apk
-          gh release view v10.0 >/dev/null 2>&1 || gh release create v10.0 --title "LiveMusicMoment v10.0" --notes "Audited & polished LiveMusicMoment v10.0 (Spotify-style UI, 10-agent audit fixes, Android 15 edge-to-edge & back button support). Signed with app debug keystore." --latest
-          gh release upload v10.0 LiveMusicMoment-v10.apk --clobber
+          cp app/build/outputs/apk/debug/app-debug.apk LiveMusicMoment-v10.1.apk
+          gh release view v10.1 >/dev/null 2>&1 || gh release create v10.1 --title "LiveMusicMoment v10.1" --notes "LiveMusicMoment v10.1: Integrated keyless free music APIs (Deezer, iTunes Search, Radio Browser, LRCLIB, Lyrics.ovh, TheAudioDB, MusicBrainz, Cover Art Archive, Wikipedia)." --latest
+          gh release upload v10.1 LiveMusicMoment-v10.1.apk --clobber
